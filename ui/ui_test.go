@@ -76,6 +76,32 @@ func newRepo(t *testing.T) string {
 	return dir
 }
 
+// newConflictRepo makes a repository whose merge of side into main left
+// a.txt conflicted.
+func newConflictRepo(t *testing.T) string {
+	t.Helper()
+	dir := newRepo(t)
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("base\n")
+	git(t, dir, "add", "a.txt")
+	git(t, dir, "commit", "-q", "-m", "base")
+	git(t, dir, "checkout", "-q", "-b", "side")
+	write("side\n")
+	git(t, dir, "add", "a.txt")
+	git(t, dir, "commit", "-q", "-m", "side")
+	git(t, dir, "checkout", "-q", "main")
+	write("main\n")
+	git(t, dir, "add", "a.txt")
+	git(t, dir, "commit", "-q", "-m", "main")
+	gitMayFail(t, dir, "merge", "side")
+	return dir
+}
+
 // The three panes show up, the untracked file is diffed, staging moves it
 // to the staged group, and the commit button creates a commit.
 func TestStatusDiffCommit(t *testing.T) {
@@ -222,6 +248,35 @@ func TestDoubleClickTogglesStage(t *testing.T) {
 	}
 	if got := r.status.Count(gitx.Modified) + r.status.Count(gitx.Untracked); got != 1 {
 		t.Fatalf("file did not return unstaged: rows=%+v", r.status.Rows)
+	}
+}
+
+// Double-clicking a conflicted file stages it, which resolves the
+// conflict, as Ctrl+S does.
+func TestDoubleClickStagesConflict(t *testing.T) {
+	dir := newConflictRepo(t)
+	r := NewRoot(dir)
+	defer r.stopWatch()
+	tt := ui.NewTester(r.View, 1100, 800)
+	tt.Frame()
+	if got := r.status.Count(gitx.Unmerged); got != 1 {
+		t.Fatalf("conflict rows: %+v", r.status.Rows)
+	}
+
+	rect, ok := tt.Find("U")
+	if !ok {
+		t.Fatalf("conflict code missing: %v", tt.Texts())
+	}
+	x, y := rect.X+rect.W/2, rect.Y+rect.H/2
+	tt.ClickAt(x, y)
+	tt.ClickAt(x, y)
+	tt.Frame()
+
+	if got := r.status.Count(gitx.Unmerged); got != 0 {
+		t.Fatalf("conflict left after double click: %+v", r.status.Rows)
+	}
+	if got := r.status.Count(gitx.Staged); got != 1 {
+		t.Fatalf("staged after double click: %+v", r.status.Rows)
 	}
 }
 
@@ -743,24 +798,7 @@ func TestLayoutLeftColumn(t *testing.T) {
 // Opening a repository with a conflicted merge starts from git's merge
 // message instead of an empty or personal one.
 func TestMergeMessageOnOpen(t *testing.T) {
-	dir := newRepo(t)
-	write := func(name, body string) {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("a.txt", "base\n")
-	git(t, dir, "add", "a.txt")
-	git(t, dir, "commit", "-q", "-m", "base")
-	git(t, dir, "checkout", "-q", "-b", "side")
-	write("a.txt", "side\n")
-	git(t, dir, "add", "a.txt")
-	git(t, dir, "commit", "-q", "-m", "side")
-	git(t, dir, "checkout", "-q", "main")
-	write("a.txt", "main\n")
-	git(t, dir, "add", "a.txt")
-	git(t, dir, "commit", "-q", "-m", "main")
-	gitMayFail(t, dir, "merge", "side")
+	dir := newConflictRepo(t)
 
 	r := NewRoot(dir)
 	defer r.stopWatch()

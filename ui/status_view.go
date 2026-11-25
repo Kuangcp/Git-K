@@ -132,14 +132,15 @@ func fileRowContent(c *ui.Context, code byte, group gitx.Group, path, oldPath st
 	}
 }
 
-// toggleRow stages an unstaged row, or unstages a staged one. A file with
-// conflicts is left alone: staging it would mark the conflict resolved.
+// toggleRow stages an unstaged row, or unstages a staged one. A file
+// with conflicts is staged too, which marks it resolved: the same as
+// Ctrl+S, so the mouse and the keyboard agree.
 func (a *root) toggleRow(e listEntry) {
 	if e.header {
 		return
 	}
 	switch e.row.Group {
-	case gitx.Modified, gitx.Untracked:
+	case gitx.Modified, gitx.Untracked, gitx.Unmerged:
 		a.changeIndex([]gitx.Row{e.row}, false)
 	case gitx.Staged:
 		a.changeIndex([]gitx.Row{e.row}, true)
