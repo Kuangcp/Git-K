@@ -1,0 +1,219 @@
+# Builds, signs and publishes Git-K releases from tags.
+#
+#   git tag v0.1.0
+#   git push origin v0.1.0
+#
+# The tag must equal mygo.json's version; go tool mygo build links it into the
+# app and names the packages after it. Every release needs a "## <version>"
+# section in CHANGELOG.md, which the update manifests carry as release notes.
+# MYGO_UPDATER_PRIVATE_KEY signs the update archives; installed apps verify
+# them with updates.publicKey in mygo.json.
+#
+# Each platform builds in its own job and uploads a workflow artifact. A
+# single publish job then uploads every asset to the draft release, so the
+# two builds never race on the same asset names (install scripts, checksums).
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write # the draft release, uploads, and publishing
+
+jobs:
+  draft-release:
+    name: Validate the tag and create the draft release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate the tag, changelog and update configuration
+        shell: bash
+        run: |
+          set -eu
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "ERROR: tag $tag must look like v<major>.<minor>.<patch>"
+            exit 1
+          fi
+          if [ "$(jq -r '.version' mygo.json)" != "$version" ]; then
+            echo "ERROR: mygo.json version is $(jq -r '.version' mygo.json), tag is $tag"
+            exit 1
+          fi
+          esc=$(printf '%s' "$version" | sed 's/\./\\./g')
+          if ! grep -Eq "^## ${esc}( |\]|$)" CHANGELOG.md; then
+            echo "ERROR: CHANGELOG.md has no \"## $version\" section"
+            exit 1
+          fi
+          if [ "$(jq -r '.updates.publicKey // empty' mygo.json)" = "" ] ||
+             [ "$(jq -r '.updates.github // empty' mygo.json)" != "Kuangcp/Git-K" ]; then
+            echo "ERROR: mygo.json must carry updates.publicKey and updates.github (\"Kuangcp/Git-K\")"
+            exit 1
+          fi
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --draft --verify-tag --title "Git-K ${GITHUB_REF_NAME#v}" --generate-notes
+          fi
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: draft-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux/amd64
+            dir: linux-amd64
+          - target: windows/amd64
+            dir: windows-amd64
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install NSIS for the Windows installer
+        if: matrix.target == 'windows/amd64'
+        run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Build and sign
+        env:
+          CGO_ENABLED: "0"
+          GH_TOKEN: ${{ github.token }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: go tool mygo build -platform "${{ matrix.target }}"
+      - name: Verify the artifacts and the signed update manifest
+        shell: bash
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          dir="dist/${{ matrix.dir }}"
+          manifest="$dir/update-${{ matrix.dir }}.json"
+          archive="$dir/git-k-${version}-${{ matrix.dir }}.tar.gz"
+          test -f "$manifest" || {
+            echo "ERROR: missing $manifest — MYGO_UPDATER_PRIVATE_KEY is missing or does not match updates.publicKey"
+            exit 1
+          }
+          test -f "$archive" || { echo "ERROR: missing $archive"; exit 1; }
+          jq -e --arg version "$version" --arg tag "$GITHUB_REF_NAME" \
+            '.version == $version and (.url | contains("/" + $tag + "/"))' \
+            "$manifest" > /dev/null
+          if [ "${{ matrix.target }}" = "linux/amd64" ]; then
+            test -f "$dir/git-k_${version}_amd64.deb"
+            test -f "$dir/git-k-${version}-1.x86_64.rpm"
+            test -f "$dir/PKGBUILD"
+            test -f "$dir/install.sh"
+            got=$("$dir/git-k" -version)
+            echo "$got"
+            test "$got" = "Git-K $version"
+            # The installer must place the app where the updater can replace
+            # it, without writing outside the user's home.
+            tmp=$(mktemp -d)
+            trap 'rm -rf "$tmp"' EXIT
+            HOME="$tmp" XDG_CONFIG_HOME="$tmp/.config" XDG_DATA_HOME="$tmp/.local/share" \
+              sh "$dir/install.sh" "$archive"
+            test -x "$tmp/.local/git-k.app/git-k"
+            test -f "$tmp/.local/git-k.app/.mygo-files"
+            grep -q "Exec=\"$tmp/.local/git-k.app/git-k\"" "$tmp/.local/share/applications/git-k.desktop"
+            grep -q "Icon=$tmp/.local/git-k.app/git-k.png" "$tmp/.local/share/applications/git-k.desktop"
+            HOME="$tmp" XDG_CONFIG_HOME="$tmp/.config" XDG_DATA_HOME="$tmp/.local/share" \
+              sh "$dir/install.sh" --uninstall
+            test ! -e "$tmp/.local/git-k.app"
+          else
+            test -n "$(find "$dir" -maxdepth 1 -name 'git-k-setup-*.exe' -print -quit)"
+            test -f "$dir/install.ps1"
+          fi
+      - name: Upload the build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: git-k-${{ matrix.dir }}
+          path: |
+            dist/${{ matrix.dir }}
+            dist/SHA256SUMS
+
+  publish:
+    name: Upload the assets and publish the release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download both build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Verify the assets and manifests
+        shell: bash
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          for dir in linux-amd64 windows-amd64; do
+            manifest="artifacts/git-k-$dir/$dir/update-$dir.json"
+            test -f "$manifest"
+            jq -e --arg version "$version" --arg tag "$GITHUB_REF_NAME" \
+              '.version == $version and (.url | contains("/" + $tag + "/"))' \
+              "$manifest" > /dev/null
+          done
+          cat artifacts/git-k-*/SHA256SUMS | sort -u > artifacts/SHA256SUMS
+      - name: Upload the assets to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -eu
+          files=()
+          while IFS= read -r -d '' f; do
+            case "$(basename "$f")" in
+              git-k|Git-K.exe) ;;
+              *.tar.gz|*.deb|*.rpm|git-k-setup-*.exe|install.sh|install.ps1|update-*.json|PKGBUILD)
+                files+=("$f") ;;
+            esac
+          done < <(find artifacts/git-k-* -type f -print0)
+          files+=(artifacts/SHA256SUMS)
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+      - name: Check the release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          expected=(
+            "git-k-${version}-linux-amd64.tar.gz"
+            "git-k-${version}-windows-amd64.tar.gz"
+            "git-k_${version}_amd64.deb"
+            "git-k-${version}-1.x86_64.rpm"
+            "git-k-setup-${version}-amd64.exe"
+            "update-linux-amd64.json"
+            "update-windows-amd64.json"
+            "install.sh"
+            "install.ps1"
+            "SHA256SUMS"
+            "PKGBUILD"
+          )
+          assets=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          for name in "${expected[@]}"; do
+            if ! printf '%s\n' "$assets" | grep -Fxq "$name"; then
+              echo "ERROR: the draft release is missing $name"
+              printf '%s\n' "$assets"
+              exit 1
+            fi
+          done
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --draft=false --prerelease=false --latest=true \
+            --title "Git-K ${GITHUB_REF_NAME#v}"

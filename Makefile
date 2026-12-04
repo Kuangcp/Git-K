@@ -7,15 +7,13 @@ DIST := dist
 # 发布目标；可覆盖，如 make release RELEASE_PLATFORMS=linux/amd64
 RELEASE_PLATFORMS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
 
-# 发布构建：去掉调试信息与 inspector，mygo 置为 production
-RELEASE_FLAGS := -trimpath -buildvcs=false -tags mygo_noinspector
-RELEASE_LDFLAGS := -s -w -X db-g/app.buildVersion=$(VERSION) -X db-g/app.releaseBuild=1 -X github.com/egoist/mygo.production=1
-
+# 签名发布包目标；CI 用同样的命令。macOS 的签名与 DMG 需要 macOS runner。
+MYGO_PLATFORMS ?= linux/amd64 windows/amd64
 
 # macOS 默认没有 sha256sum。
 SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then echo sha256sum; else echo "shasum -a 256"; fi)
 
-.PHONY: run build release test vet fmt tidy icon clean
+.PHONY: run build release package test vet ci fmt tidy icon clean
 
 # 开发运行：始终关闭 cgo，mygo 的 native UI 不需要它。
 run:
@@ -51,11 +49,24 @@ release:
 	done; \
 	(cd $(DIST) && $(SHA256) git-k_* | sort -k2 > SHA256SUMS)
 
+# 签名发布包：tar.gz、DEB、RPM、PKGBUILD、Windows 安装程序和 update-*.json。
+# 需要 MYGO_UPDATER_PRIVATE_KEY（~/.config/git-k/update-keys/mygo-update.key）；
+# 没有密钥时仍会构建应用，但不生成可自动升级的更新包。版本来自 mygo.json。
+package:
+	CGO_ENABLED=0 $(GO) tool mygo build -platform "$(MYGO_PLATFORMS)"
+
 test:
 	CGO_ENABLED=0 $(GO) test ./...
 
 vet:
 	CGO_ENABLED=0 $(GO) vet ./...
+
+# CI 与本地共用：格式、静态检查、测试，全部不需要 cgo。
+ci:
+	@test -z "$$(gofmt -l $$(git ls-files '*.go'))" || { \
+		echo "gofmt needed:"; gofmt -l $$(git ls-files '*.go'); exit 1; }
+	CGO_ENABLED=0 $(GO) vet ./...
+	CGO_ENABLED=0 $(GO) test ./...
 
 fmt:
 	$(GO) fmt ./...
@@ -71,6 +82,3 @@ icon:
 clean:
 	rm -f $(BIN)
 	rm -rf $(DIST)
-
-releaseLocalLinux:
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build $(RELEASE_FLAGS) -ldflags "$(RELEASE_LDFLAGS)" -o $GOGIN/git-k .

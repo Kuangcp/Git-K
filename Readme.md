@@ -67,6 +67,18 @@ make run                    # CGO_ENABLED=0 go run . -d test-repo
 
 `test-repo` 是一个随仓库提供的示例工作树，便于调试状态列表、diff 和提交。
 
+## 安装
+
+Linux 按用户安装，不需要 root：
+
+```sh
+curl -fsSL https://github.com/Kuangcp/Git-K/releases/latest/download/install.sh | sh
+```
+
+安装到 `~/.local/git-k.app`，并在 `~/.local/share/applications` 注册桌面项；卸载用
+`sh install.sh --uninstall`。Windows 下载 `git-k-setup-<version>-amd64.exe` 或压缩包。
+正式包带签名的更新清单，启动后每天自动检查一次，也可在「设置 → 关于」手动检查。
+
 ## 功能
 
 - [x] 仓库发现：从任意子目录解析到 `git rev-parse --show-toplevel`，按规范化路径去重标签
@@ -84,7 +96,8 @@ make run                    # CGO_ENABLED=0 go run . -d test-repo
 - [x] 渲染：设置里可关闭 GPU 渲染，改用 CPU 光栅化（重启生效），规避部分 Linux/X11 驱动在文本密集页面的黑屏闪烁
 - [x] 窗口：无边框自绘标题栏，记忆位置和大小；首页显示最近打开的仓库
 - [x] 快捷键：统一动作表，设置窗口可录制、恢复默认，同作用域冲突自动解绑
-- [x] 发布：`make release` 交叉编译 6 个平台，生成 `tar.gz` / `zip` 与 `SHA256SUMS`
+- [x] 发布与升级：GitHub Actions 在推送 `v*` 标签时构建 Linux/Windows 包并用 Ed25519 签名更新清单；正式版启动后每日后台检查更新，设置 → 关于可手动检查
+- [x] 本地打包：`make package` 由 `go tool mygo` 生成 tar.gz、DEB、RPM、PKGBUILD、Windows 安装程序和 `update-*.json`
 
 ## 默认快捷键
 
@@ -113,10 +126,18 @@ make run      # 开发运行（CGO_ENABLED=0）
 make test     # CGO_ENABLED=0 go test ./...
 make vet      # CGO_ENABLED=0 go vet ./...
 make build    # 静态二进制 ./git-k
-make release  # dist/ 下 6 个平台的发布包
+make package  # 签名发布包：tar.gz / DEB / RPM / PKGBUILD / Windows 安装程序 / update-*.json
+make release  # 旧的交叉编译归档：dist/ 下 6 个平台的 tar.gz / zip
+make ci       # 格式 + vet + 测试（与 GitHub Actions 相同）
 make fmt      # go fmt ./...
 make icon     # 由 assets/icon.svg 重新生成 PNG / ICO / Windows .syso
 ```
+
+发布时把 `mygo.json` 的 `version` 与 `CHANGELOG.md` 的 `## <version>` 一起更新，提交后推
+`v<version>` 标签；工作流会创建草稿 Release、构建并上传所有资产，最后自动发布。
+`MYGO_UPDATER_PRIVATE_KEY` 已在仓库 secret 中配置，对应的公钥在 `mygo.json` 的
+`updates.publicKey`；私钥备份在 `~/.config/git-k/update-keys/mygo-update.key`，不要提交。
+`make release` 只产出原始二进制归档，不能自动升级；需要分发包时用 `make package`。
 
 测试隔离用户配置和网络：`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_SYSTEM=/dev/null`，在 `t.TempDir()` 里执行真实 git 命令。UI 测试使用 mygo 的 `ui.NewTester` 无窗口运行完整视图。
 

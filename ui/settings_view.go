@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 
 	"git-k/app/settings"
@@ -18,6 +20,7 @@ func (a *App) settingsSections() []settingsSection {
 		{"外观", a.themeSection},
 		{"渲染", a.renderSection},
 		{"快捷键", a.keymapSection},
+		{"关于", a.aboutSection},
 	}
 }
 
@@ -83,6 +86,21 @@ func settingsNavRow(c *ui.Context, label string, selected bool) ui.Element {
 		}
 	})
 	return row
+}
+
+// aboutSection reports the version and checks for a signed update.
+func (a *App) aboutSection(c *ui.Context) {
+	t := c.Theme()
+	ui.Text(c, "Git-K").FontSize(14).Bold()
+	version := mygo.App.Version()
+	if version == "" {
+		version = "开发构建"
+	}
+	ui.Text(c, "版本 "+version).FontSize(12).TextColor(t.TextMuted)
+	ui.Text(c, "正式版启动后每天在后台检查一次更新；也可以现在手动检查。").FontSize(11).TextColor(t.TextMuted)
+	if ui.Button(c, "检查更新").Clicked() {
+		updater.CheckForUpdates()
+	}
 }
 
 // themeSection holds the Lobe preset choices.

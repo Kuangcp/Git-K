@@ -15,5 +15,11 @@
   },
   "windows": {
     "displayName": "Git-K"
+  },
+  "updates": {
+    "publicKey": "8LjjtAHNg7Nd7WLvBU+GK/IpaNm2WVzSiS590QoExB8=",
+    "github": "Kuangcp/Git-K",
+    "tagPrefix": "v",
+    "changelog": "CHANGELOG.md"
   }
 }

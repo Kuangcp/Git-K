@@ -12,6 +12,10 @@ git-k.exe
 *.prof
 coverage.txt
 
+# Git
+mygo-update.key
+mygo-update.pub
+
 # 编辑器 / 系统
 .idea/
 .vscode/

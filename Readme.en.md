@@ -65,6 +65,19 @@ make run                    # CGO_ENABLED=0 go run . -d test-repo
 
 `test-repo` is a small working tree shipped with the project for trying the status list, diffs and commits.
 
+## Install
+
+On Linux, install for the current user without root:
+
+```sh
+curl -fsSL https://github.com/Kuangcp/Git-K/releases/latest/download/install.sh | sh
+```
+
+This installs to `~/.local/git-k.app` and registers a desktop entry; remove it with
+`sh install.sh --uninstall`. On Windows use `git-k-setup-<version>-amd64.exe` or the
+archive. Release builds carry signed update manifests: they check once a day, and
+Settings → About has a manual check.
+
 ## Features
 
 - [x] Repository discovery from any subdirectory, deduplicated by the canonical `git rev-parse --show-toplevel`
@@ -111,10 +124,19 @@ make run      # development run (CGO_ENABLED=0)
 make test     # CGO_ENABLED=0 go test ./...
 make vet      # CGO_ENABLED=0 go vet ./...
 make build    # static binary ./git-k
-make release  # release archives for six platforms under dist/
+make package  # signed tar.gz / DEB / RPM / PKGBUILD / Windows installer / update-*.json
+make release  # legacy cross-compiled archives for six platforms under dist/
+make ci       # formatting, vet and tests, as in GitHub Actions
 make fmt      # go fmt ./...
 make icon     # regenerate PNG / ICO / Windows .syso from assets/icon.svg
 ```
+
+For a release, bump `version` in `mygo.json` and add its `## <version>` section to
+`CHANGELOG.md`, then push a `v<version>` tag. The workflow creates a draft release,
+builds and uploads every asset, and publishes it. `MYGO_UPDATER_PRIVATE_KEY` is a
+repository secret and its public half is `updates.publicKey` in `mygo.json`.
+`make release` only makes raw archives, which cannot self-update; use `make package`
+for installable, updatable packages.
 
 Tests isolate user configuration and never touch the network. UI tests run the full view headlessly with mygo's `ui.NewTester`.
 

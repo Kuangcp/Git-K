@@ -35,7 +35,9 @@ make run      # CGO_ENABLED=0 go run -tags mygo_noinspector . -d test-repo
 make test     # CGO_ENABLED=0 go test ./...
 make vet      # CGO_ENABLED=0 go vet ./...
 make build    # 静态发布二进制 ./git-k（-trimpath -tags mygo_noinspector -s -w）
-make release  # 交叉编译 6 个平台到 dist/，tar.gz/zip + SHA256SUMS
+make package  # 签名发布包：tar.gz/DEB/RPM/PKGBUILD/Windows 安装程序/update-*.json
+make release  # 旧的交叉编译归档：6 个平台到 dist/，tar.gz/zip + SHA256SUMS
+make ci       # gofmt + vet + test，与 .github/workflows/ci.yml 一致
 make fmt      # go fmt ./...
 make icon     # go run ./tools/genicon，重生成 assets/icon-{256,512}.png
 ```
@@ -47,6 +49,18 @@ make icon     # go run ./tools/genicon，重生成 assets/icon-{256,512}.png
 `RELEASE_PLATFORMS` 覆盖（逗号或空格分隔），例如
 `make release RELEASE_PLATFORMS=linux/amd64,darwin/arm64`。版本来自
 `git describe --tags --always --dirty`。
+
+`make package` 是真正的分发包构建，底层是 go.mod 里 pin 的 `go tool mygo build`：
+版本取自 `mygo.json`，输出到 `dist/<goos>-<goarch>/`；有
+`MYGO_UPDATER_PRIVATE_KEY`（或 `updates.privateKey`）时同时生成 Ed25519 签名的
+`update-<target>.json`、delta 更新和 Linux `install.sh`。默认目标
+`MYGO_PLATFORMS=linux/amd64 windows/amd64`；macOS 的签名/DMG 需要 macOS 主机。
+
+发布流程：更新 `mygo.json` 的 `version` 和 `CHANGELOG.md` 的 `## <version>`，提交后
+`git tag v<version> && git push origin <tag>`。`.github/workflows/release.yml` 会校验
+标签与版本、创建草稿 Release、并行构建 linux/amd64 与 windows/amd64、上传全部资产并
+自动发布。更新私钥只放在仓库 secret `MYGO_UPDATER_PRIVATE_KEY`，本地备份在
+`~/.config/git-k/update-keys/`；对应公钥写在 `mygo.json` 的 `updates.publicKey`。
 
 ## 目录
 

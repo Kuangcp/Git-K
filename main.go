@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/egoist/mygo"
+	updaterNative "github.com/egoist/mygo/plugins/updater/native"
 	mygoUI "github.com/egoist/mygo/ui"
 
 	"git-k/app/settings"
@@ -21,6 +22,16 @@ import (
 var appIconPNG []byte
 
 var version = "dev"
+
+// displayVersion prefers the version mygo build linked from mygo.json, so a
+// packaged binary reports the same version as its release tag; go run and
+// make build fall back to the -X main.version value.
+func displayVersion() string {
+	if v := mygo.App.Version(); v != "" {
+		return v
+	}
+	return version
+}
 
 // options is one launch's command line, whether from this process or
 // forwarded by a single-instance handoff.
@@ -38,7 +49,7 @@ func main() {
 		os.Exit(2)
 	}
 	if opts.version {
-		fmt.Println("Git-K", version)
+		fmt.Println("Git-K", displayVersion())
 		return
 	}
 
@@ -46,6 +57,10 @@ func main() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return // the running instance got the arguments and focuses its tab
 	}
+
+	// mygo build embeds the public key and feed; development builds report
+	// updates as unavailable. The native window needs no WebView.
+	mygo.Use(updaterNative.Plugin)
 
 	store, err := settings.Open(settings.DefaultPath())
 	if err != nil {
