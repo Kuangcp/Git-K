@@ -46,6 +46,39 @@ func (r *Repo) Branches(ctx context.Context) ([]string, error) {
 	return names, nil
 }
 
+// BranchDescriptions returns the branches that set branch.<name>.description,
+// keyed by branch name. git lowercases the section and key but keeps the
+// branch name's case, so names map exactly; refs/heads keeps the branch
+// out of the config's list of other sections.
+func (r *Repo) BranchDescriptions(ctx context.Context) map[string]string {
+	res := r.run(ctx, nil, "config", "--null", "--get-regexp", `^branch\..*\.description$`)
+	// Exit 1 means no branch sets a description.
+	if res.Err != nil || res.ExitCode != 0 {
+		return nil
+	}
+	out := make(map[string]string)
+	for _, rec := range strings.Split(string(res.Stdout), "\x00") {
+		key, val, ok := strings.Cut(rec, "\n")
+		if !ok {
+			continue
+		}
+		name, ok := strings.CutPrefix(key, "branch.")
+		if !ok {
+			continue
+		}
+		name, ok = strings.CutSuffix(name, ".description")
+		if !ok || name == "" {
+			continue
+		}
+		// A description may span lines; the tree shows one.
+		val = strings.Join(strings.Fields(val), " ")
+		if val != "" {
+			out[name] = val
+		}
+	}
+	return out
+}
+
 // Log returns the recent commits reachable from branch, newest first, in
 // topological order. An empty branch or AllBranches unions HEAD and every
 // local branch, so the graph shows all lines of work.

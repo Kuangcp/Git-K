@@ -215,3 +215,41 @@ func TestPendingMergeMessage(t *testing.T) {
 		t.Fatalf("commit is not a merge: %+v", commits[0].Parents)
 	}
 }
+
+// Branch descriptions come from branch.<name>.description, whatever the
+// case of the config key.
+func TestBranchDescriptions(t *testing.T) {
+	repo, dir := newRepo(t)
+	write(t, dir, "a.txt", "one\n")
+	git(t, dir, "add", "a.txt")
+	git(t, dir, "commit", "-q", "-m", "base")
+	git(t, dir, "branch", "feature/aaa")
+	git(t, dir, "branch", "plain")
+	git(t, dir, "config", "branch.feature/aaa.description", "第一个功能分支")
+	git(t, dir, "config", "Branch.Plain.Description", "one line\nand two")
+
+	got := repo.BranchDescriptions(context.Background())
+	if got["feature/aaa"] != "第一个功能分支" {
+		t.Fatalf("descriptions: %v", got)
+	}
+	if v, ok := got["plain"]; ok {
+		t.Fatalf("plain: %q, want no description (case is part of the name)", v)
+	}
+	if len(got) != 2 || got["Plain"] != "one line and two" {
+		t.Fatalf("descriptions: %v", got)
+	}
+
+	git(t, dir, "config", "branch.plain.description", "  spaced   out  ")
+	if got := repo.BranchDescriptions(context.Background()); got["plain"] != "spaced out" {
+		t.Fatalf("collapsed description: %q", got["plain"])
+	}
+
+	// No branch setting one is not an error.
+	empty, dir2 := newRepo(t)
+	write(t, dir2, "a.txt", "one\n")
+	git(t, dir2, "add", "a.txt")
+	git(t, dir2, "commit", "-q", "-m", "base")
+	if got := empty.BranchDescriptions(context.Background()); len(got) != 0 {
+		t.Fatalf("no descriptions: %v", got)
+	}
+}

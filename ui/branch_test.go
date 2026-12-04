@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -164,5 +165,106 @@ func TestLayoutGraphFork(t *testing.T) {
 	}
 	if len(rows[2].after) != 1 || rows[2].after[0] != "a" {
 		t.Fatalf("fork after: %+v", rows[2].after)
+	}
+}
+
+// The branch tree groups names by "/", folds a group with a click, and
+// makes a clicked branch the graph's main line.
+func TestBranchTree(t *testing.T) {
+	dir := newRepo(t)
+	git(t, dir, "add", "a.txt")
+	git(t, dir, "commit", "-q", "-m", "base")
+	git(t, dir, "checkout", "-q", "-b", "feature/aaa")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("aaa\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "add", "a.txt")
+	git(t, dir, "commit", "-q", "-m", "aaa work")
+	git(t, dir, "checkout", "-q", "main")
+	git(t, dir, "checkout", "-q", "-b", "feature/bbb")
+	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("bbb\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "add", "b.txt")
+	git(t, dir, "commit", "-q", "-m", "bbb work")
+	git(t, dir, "checkout", "-q", "main")
+	git(t, dir, "config", "branch.feature/aaa.description", "第一个功能分支")
+
+	r := NewRoot(dir)
+	defer r.stopWatch()
+	tt := ui.NewTester(r.View, 1200, 800)
+	tt.Frame()
+	tt.Key(ui.Ctrl, ui.Key2)
+	tt.Frame()
+
+	labels := func() []string {
+		var out []string
+		for _, row := range r.branch.treeRows {
+			out = append(out, row.label)
+		}
+		return out
+	}
+	want := []string{"全部分支", "feature", "aaa", "bbb", "main"}
+	if got := labels(); !slices.Equal(got, want) {
+		t.Fatalf("tree rows: %v, want %v", got, want)
+	}
+	if rows := r.branch.treeRows; !rows[1].group || rows[1].count != 2 || rows[2].depth != 1 {
+		t.Fatalf("feature group: %+v", rows[1])
+	}
+	if rows := r.branch.treeRows; rows[2].desc != "第一个功能分支" || rows[3].desc != "" {
+		t.Fatalf("descriptions: %q / %q", rows[2].desc, rows[3].desc)
+	}
+	if !tt.HasText("第一个功能分支") {
+		t.Fatalf("branch description missing: %v", tt.Texts())
+	}
+	// The row's content reads from the left edge rather than centered:
+	// the description sits just after the name, near the row's start.
+	row, ok := tt.Find("aaa")
+	if !ok {
+		t.Fatalf("aaa row missing: %v", tt.Texts())
+	}
+	desc, ok := tt.Find("第一个功能分支")
+	if !ok {
+		t.Fatalf("description row missing: %v", tt.Texts())
+	}
+	if desc.X < row.X+30 || desc.X > row.X+140 {
+		t.Fatalf("description at %v, not left-aligned in row %v", desc, row)
+	}
+	for _, row := range r.branch.treeRows {
+		if row.label == "main" && !row.current {
+			t.Fatalf("main should be the current branch: %+v", row)
+		}
+	}
+
+	if err := tt.Click("feature"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := labels(); !slices.Equal(got, []string{"全部分支", "feature", "main"}) {
+		t.Fatalf("folded tree rows: %v", got)
+	}
+	if err := tt.Click("feature"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	if err := tt.Click("aaa"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if r.branch.main != "feature/aaa" || !r.branch.mainPicked {
+		t.Fatalf("main line: %q picked=%v", r.branch.main, r.branch.mainPicked)
+	}
+	if len(r.branch.commits) != 2 || r.branch.commits[0].Subject != "aaa work" {
+		t.Fatalf("feature/aaa graph: %+v", r.branch.commits)
+	}
+	selected := 0
+	for _, row := range r.branch.treeRows {
+		if row.branch && row.full == "feature/aaa" {
+			selected++
+		}
+	}
+	if selected != 1 {
+		t.Fatalf("feature/aaa row missing: %+v", r.branch.treeRows)
 	}
 }

@@ -83,6 +83,7 @@ type root struct {
 	sidePercent         float32
 	commitPercent       float32
 	branchGraphPercent  float32
+	branchTreePercent   float32
 	branchDetailPercent float32
 	settings            *settings.Store
 	savedLayout         settings.Layout
@@ -125,6 +126,7 @@ func newRoot(dir string, st *settings.Store, lazy bool) *root {
 		sidePercent:         48,
 		commitPercent:       44,
 		branchGraphPercent:  38,
+		branchTreePercent:   26,
 		branchDetailPercent: 52,
 		cur:                 -1,
 		branch:              newBranchState(),
@@ -245,6 +247,7 @@ func (a *root) saveLayout() {
 		SidePercent:         clampPercent(a.sidePercent),
 		CommitPercent:       clampPercent(a.commitPercent),
 		BranchGraphPercent:  clampPercent(a.branchGraphPercent),
+		BranchTreePercent:   clampPercent(a.branchTreePercent),
 		BranchDetailPercent: clampPercent(a.branchDetailPercent),
 	}
 	if l == a.savedLayout {
@@ -298,6 +301,7 @@ func (a *root) loadLayout() {
 	a.sidePercent = layoutPercent(l.SidePercent, a.sidePercent)
 	a.commitPercent = layoutPercent(l.CommitPercent, a.commitPercent)
 	a.branchGraphPercent = layoutPercent(l.BranchGraphPercent, a.branchGraphPercent)
+	a.branchTreePercent = layoutPercent(l.BranchTreePercent, a.branchTreePercent)
 	a.branchDetailPercent = layoutPercent(l.BranchDetailPercent, a.branchDetailPercent)
 	a.savedLayout = l
 }

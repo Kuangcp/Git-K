@@ -88,6 +88,7 @@ ui/                  窗口与 tab
   commit_view.go     提交面板
   diff_view.go       差异面板与分组汇总；工作区/提交共用差异渲染
   branch.go          分支 tab：提交图、提交详情、文件列表、提交 diff
+  branch_tree.go     分支 tab 左上的分支树：按 / 分组、折叠、切换主线
   stash.go           Stash tab：Stash 列表、变更文件列表、单文件 diff、Pop/Drop
 ui/lobe/             vendored Lobe UI 主题 token（MIT）
 ui/app_test.go       tab、首页、最近记录、单实例参数相关测试
@@ -254,11 +255,22 @@ main.go ──> ui.App / ui.root ──> app/gitx
 - 顶栏右侧全部用图标按钮，按功能分组并用 1px 竖线分隔：全部暂存/全部取消、
   加载最近仓库/打开仓库、拉取/推送/刷新。无内容可操作时按钮置灰，tooltip 带当前键位。
 - 每个仓库 tab 顶栏左侧有「工作区 / 分支 / Stash」二级 tab（`root.pane`）。工作区就是
-  原来的 commit/diff/status 三栏；分支 tab 左栏是提交图，右栏上下分为提交详情+文件列表和
-  文件 diff。两个 split 比例存 `Layout.BranchGraphPercent` / `Layout.BranchDetailPercent`，
-  与工作区比例互不影响。切换 tab 时重新读 log，但保留仍存在的选中提交。
+  原来的 commit/diff/status 三栏；分支 tab 左栏上方是本地分支树，下方是提交图，右栏上下
+  分为提交详情+文件列表和文件 diff。三个 split 比例存 `Layout.BranchGraphPercent` /
+  `Layout.BranchTreePercent` / `Layout.BranchDetailPercent`，与工作区比例互不影响。
+  切换 tab 时重新读 log，但保留仍存在的选中提交。
+- 分支树（`ui/branch_tree.go`）按分支名里的 `/` 分组建树：`feature/aaa`、`feature/bbb`
+  都挂在 `feature` 节点下，行只显示最后一段，tooltip 是完整分支名。首行「全部分支」
+  对应 `gitx.AllBranches`。点击分支行即把它设为提交图主线并重新读 log；点击组名或
+  折叠箭头折叠/展开该组。同名分支和组可以共存（如分支 `feature` 还有 `feature/x`），
+  此时名称行选分支、箭头折叠，当前 HEAD 分支用强调色和圆点标出。折叠状态只存在内存里。
+  行内容左对齐（`ButtonBase` 默认居中，必须 `Justify(ui.Start)`）；分支名后面接
+  `branch.<name>.description`（`Repo.BranchDescriptions` 用一条
+  `git config --null --get-regexp '^branch\..*\.description$'` 读回，按分支名精确匹配，
+  多行压成一行），没有就不画。备注用主题 `Success` 绿色（Lobe token 会随明暗主题变亮/变深）、11 号，与 12 号分支名区分。
 - 提交图 lane：分支尖端从自己的提交开始，不画上行竖线；多个子 lane 指向同一父提交时，
-  在父提交行用曲线汇入节点；合并提交用菱形，并从节点向各父提交 lane 画曲线。
+  在父提交行用曲线汇入节点；合并提交是大号空心圆（半径 `mergeRing`），并从圆环向各父
+  提交 lane 画曲线，圆心留空、上下 lane 停在圆环边。
   两类连接线都是四分之一椭圆（cubic 控制比 4/3·tan(π/8)）：合并线从节点水平离开、
   在行底垂直并入父 lane；派生线从行顶垂直离开、水平汇入节点。这样弯折两端都与
   竖直 lane 相切，不要改回先竖后横的直角拐弯。
@@ -329,7 +341,7 @@ main.go ──> ui.App / ui.root ──> app/gitx
 - `app/gitx/history_test.go`：log 顺序/parents/refs、提交信息、name-status 文件、
   根提交与空仓库的 diff。
 - `ui/branch_test.go`：Ctrl+2 打开分支页、首个提交与文件列表、点击文件后的 diff、
-  Ctrl+1 返回工作区、提交图 lane 分配。
+  Ctrl+1 返回工作区、提交图 lane 分配、分支树按 / 分组/折叠/切换主线。
 - `app/gitx/stash_test.go`：真实 stash 的列表/基提交/多文件（含 untracked）diff、
   Pop 恢复工作区、Drop 不动工作区、非法引用。
 - `ui/stash_test.go`：Ctrl+3 打开 Stash 页、基提交与消息显示、首次预览、右侧 stash

@@ -80,6 +80,7 @@ type Layout struct {
 	SidePercent         float32 `json:"side_percent"`
 	CommitPercent       float32 `json:"commit_percent"`
 	BranchGraphPercent  float32 `json:"branch_graph_percent"`
+	BranchTreePercent   float32 `json:"branch_tree_percent"`
 	BranchDetailPercent float32 `json:"branch_detail_percent"`
 }
 
@@ -92,6 +93,7 @@ func Default() Config {
 			SidePercent:         48,
 			CommitPercent:       44,
 			BranchGraphPercent:  38,
+			BranchTreePercent:   26,
 			BranchDetailPercent: 52,
 		},
 		Window: Window{Width: 1280, Height: 820},
@@ -233,6 +235,9 @@ func withDefaults(cfg Config) Config {
 	}
 	if cfg.Layout.BranchGraphPercent <= 0 || cfg.Layout.BranchGraphPercent >= 100 {
 		cfg.Layout.BranchGraphPercent = d.Layout.BranchGraphPercent
+	}
+	if cfg.Layout.BranchTreePercent <= 0 || cfg.Layout.BranchTreePercent >= 100 {
+		cfg.Layout.BranchTreePercent = d.Layout.BranchTreePercent
 	}
 	if cfg.Layout.BranchDetailPercent <= 0 || cfg.Layout.BranchDetailPercent >= 100 {
 		cfg.Layout.BranchDetailPercent = d.Layout.BranchDetailPercent

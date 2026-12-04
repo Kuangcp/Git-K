@@ -542,6 +542,7 @@ func TestLayoutPersists(t *testing.T) {
 	r.sidePercent = 61
 	r.commitPercent = 37
 	r.branchGraphPercent = 44
+	r.branchTreePercent = 57
 	r.branchDetailPercent = 61
 	tt.Frame()
 	if err := store.Flush(); err != nil {
@@ -553,13 +554,13 @@ func TestLayoutPersists(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := loaded.Config().Layout; got.SidePercent != 61 || got.CommitPercent != 37 ||
-		got.BranchGraphPercent != 44 || got.BranchDetailPercent != 61 {
+		got.BranchGraphPercent != 44 || got.BranchTreePercent != 57 || got.BranchDetailPercent != 61 {
 		t.Fatalf("saved layout: %+v", got)
 	}
 	r2 := NewRootWithSettings(dir, loaded)
 	defer r2.stopWatch()
 	if r2.sidePercent != 61 || r2.commitPercent != 37 ||
-		r2.branchGraphPercent != 44 || r2.branchDetailPercent != 61 {
+		r2.branchGraphPercent != 44 || r2.branchTreePercent != 57 || r2.branchDetailPercent != 61 {
 		t.Fatalf("loaded layout: %+v", loaded.Config().Layout)
 	}
 }

@@ -48,21 +48,27 @@ type graphRow struct {
 	// tip marks a commit that starts a lane: no line comes from above it.
 	tip bool
 	// merge is true for a commit with more than one parent, drawn as a
-	// diamond.
+	// hollow circle.
 	merge bool
 }
 
 // branchState is the branch tab's history, selection and diff cache.
 type branchState struct {
 	branches   []string
+	descs      map[string]string
 	main       string
 	mainPicked bool
-	loading    bool
-	err        string
-	commits    []gitx.Commit
-	graph      []graphRow
-	sel        int
-	list       ui.ListState
+	// collapsed holds the branch-tree groups the user folded, by path.
+	collapsed map[string]bool
+	treeRows  []branchTreeRow
+	treeDirty bool
+	treeList  ui.ListState
+	loading   bool
+	err       string
+	commits   []gitx.Commit
+	graph     []graphRow
+	sel       int
+	list      ui.ListState
 
 	hash         string
 	body         string
@@ -100,7 +106,7 @@ type branchState struct {
 }
 
 func newBranchState() branchState {
-	b := branchState{sel: -1, fileSel: -1}
+	b := branchState{sel: -1, fileSel: -1, treeDirty: true}
 	b.msgBuf = editor.NewBuffer("")
 	b.msgView = editor.State{
 		Buffer:      b.msgBuf,
@@ -178,7 +184,7 @@ func (a *root) loadLog() {
 	b.main = main
 	fallback := append([]string(nil), b.branches...)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	load := func() ([]string, string, []gitx.Commit, error) {
+	load := func() ([]string, map[string]string, string, []gitx.Commit, error) {
 		branches, berr := repo.Branches(ctx)
 		if berr != nil {
 			branches = fallback
@@ -191,19 +197,20 @@ func (a *root) loadLog() {
 				main = gitx.AllBranches
 			}
 		}
+		descs := repo.BranchDescriptions(ctx)
 		commits, err := repo.Log(ctx, 300, main)
-		return branches, main, commits, err
+		return branches, descs, main, commits, err
 	}
 	if a.win == nil {
-		branches, chosen, commits, err := load()
+		branches, descs, chosen, commits, err := load()
 		cancel()
-		a.applyLog(gen, branches, chosen, commits, err)
+		a.applyLog(gen, branches, descs, chosen, commits, err)
 		return
 	}
 	go func() {
 		defer cancel()
-		branches, chosen, commits, err := load()
-		a.win.Update(func() { a.applyLog(gen, branches, chosen, commits, err) })
+		branches, descs, chosen, commits, err := load()
+		a.win.Update(func() { a.applyLog(gen, branches, descs, chosen, commits, err) })
 	}()
 }
 
@@ -216,14 +223,16 @@ func containsString(list []string, s string) bool {
 	return false
 }
 
-func (a *root) applyLog(gen uint64, branches []string, main string, commits []gitx.Commit, err error) {
+func (a *root) applyLog(gen uint64, branches []string, descs map[string]string, main string, commits []gitx.Commit, err error) {
 	b := &a.branch
 	if gen != b.logGen {
 		return
 	}
 	b.loading = false
 	b.branches = branches
+	b.descs = descs
 	b.main = main
+	b.treeDirty = true
 	if err != nil {
 		b.err = err.Error()
 		b.commits = nil
@@ -521,13 +530,17 @@ func (a *root) resetCommitDiff() {
 	b.diffAdded, b.diffDeleted = 0, 0
 }
 
-// branchPane is the branch tab: graph on the left, commit detail and
-// files top right, diff bottom right.
+// branchPane is the branch tab: the branch tree above the graph on the
+// left, commit detail and files top right, diff bottom right.
 func (a *root) branchPane(c *ui.Context) {
 	t := c.Theme()
 	ui.SplitPercent(c, &a.branchGraphPercent, func() {
-		ui.Column(c).Fill().MinWidth(0).BorderWidth(0, 1, 0, 0).BorderColor(t.Border).Children(func() {
-			a.commitGraph(c)
+		ui.Column(c).Fill().MinWidth(0).MinHeight(0).BorderWidth(0, 1, 0, 0).BorderColor(t.Border).Children(func() {
+			ui.SplitVerticalPercent(c, &a.branchTreePercent, func() {
+				a.branchTree(c)
+			}, func() {
+				a.commitGraph(c)
+			}).Fill().MinHeight(0)
 		})
 	}, func() {
 		ui.Column(c).Fill().MinWidth(0).MinHeight(0).Children(func() {
@@ -545,19 +558,6 @@ func (a *root) commitGraph(c *ui.Context) {
 	b := &a.branch
 	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Children(func() {
 		a.paneTitle(c, "提交图", fmt.Sprintf("%d 个提交", len(b.commits)))
-		ui.Row(c).Height(34).PaddingX(8).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "主线").FontSize(11).TextColor(t.TextMuted)
-			opts := append([]string(nil), b.branches...)
-			opts = append(opts, gitx.AllBranches)
-			if b.main != "" && !containsString(opts, b.main) {
-				opts = append([]string{b.main}, opts...)
-			}
-			if ui.Select(c, &b.main, opts).MinWidth(160).Changed() {
-				b.mainPicked = true
-				a.loadLog()
-				c.Invalidate()
-			}
-		})
 		switch {
 		case b.err != "":
 			ui.Text(c, b.err).FontSize(12).TextColor(t.Danger).Padding(12)
@@ -680,7 +680,11 @@ func drawLanes(p *ui.Painter, r ui.Rect, g graphRow, t *ui.Theme) {
 			continue
 		}
 		x := r.X + 6 + float32(j)*step
-		p.Fill(ui.Rect{X: x - 0.75, Y: r.Y, W: 1.5, H: r.H / 2}, laneColor(t, j), 0)
+		end := r.H / 2
+		if g.merge && j == g.col {
+			end = max(end-mergeRing, 0)
+		}
+		p.Fill(ui.Rect{X: x - 0.75, Y: r.Y, W: 1.5, H: end}, laneColor(t, j), 0)
 	}
 	for j := range g.after {
 		if j >= maxLanes {
@@ -693,9 +697,24 @@ func drawLanes(p *ui.Painter, r ui.Rect, g graphRow, t *ui.Theme) {
 			continue
 		}
 		x := r.X + 6 + float32(j)*step
-		p.Fill(ui.Rect{X: x - 0.75, Y: mid, W: 1.5, H: r.H / 2}, laneColor(t, j), 0)
+		start := mid
+		if g.merge && j == g.col {
+			start = mid + mergeRing
+		}
+		p.Fill(ui.Rect{X: x - 0.75, Y: start, W: 1.5, H: r.Y + r.H - start}, laneColor(t, j), 0)
 	}
 	dotX := r.X + 6 + float32(g.col)*step
+	// The hollow merge dot keeps its middle empty, so the curves stop at
+	// its ring and the hole shows the row's background.
+	dotEdge := func(x float32) float32 {
+		if !g.merge {
+			return dotX
+		}
+		if x < dotX {
+			return dotX - mergeRing
+		}
+		return dotX + mergeRing
+	}
 	// A merge bends from the commit's dot to the lane of each parent,
 	// which then runs down to the merged commit. The bend is a quarter
 	// ellipse: it leaves the dot horizontally and arrives at the row's
@@ -707,8 +726,8 @@ func drawLanes(p *ui.Painter, r ui.Rect, g graphRow, t *ui.Theme) {
 		x := r.X + 6 + float32(j)*step
 		dx := x - dotX
 		var path ui.Path
-		path.MoveTo(dotX, mid).
-			CubeTo(dotX+curveK*dx, mid, x, r.Y+r.H-curveK*r.H/2, x, r.Y+r.H).
+		path.MoveTo(dotEdge(x), mid).
+			CubeTo(dotEdge(x)+curveK*dx, mid, x, r.Y+r.H-curveK*r.H/2, x, r.Y+r.H).
 			Cap(ui.RoundCap)
 		p.StrokePath(&path, 1.5, laneColor(t, j))
 	}
@@ -722,23 +741,24 @@ func drawLanes(p *ui.Painter, r ui.Rect, g graphRow, t *ui.Theme) {
 		dx := x - dotX
 		var path ui.Path
 		path.MoveTo(x, r.Y).
-			CubeTo(x, r.Y+curveK*r.H/2, dotX+curveK*dx, mid, dotX, mid).
+			CubeTo(x, r.Y+curveK*r.H/2, dotEdge(x)+curveK*dx, mid, dotEdge(x), mid).
 			Cap(ui.RoundCap)
 		p.StrokePath(&path, 1.5, laneColor(t, j))
 	}
 	if g.col < maxLanes {
 		c := laneColor(t, g.col)
 		if g.merge {
-			const r = 6.5
-			var d ui.Path
-			d.MoveTo(dotX, mid-r).LineTo(dotX+r, mid).LineTo(dotX, mid+r).
-				LineTo(dotX-r, mid).Close()
-			p.FillPath(&d, c)
+			var ring ui.Path
+			ring.Circle(dotX, mid, mergeRing)
+			p.StrokePath(&ring, 1.8, c)
 		} else {
 			p.Fill(ui.Rect{X: dotX - 3, Y: mid - 3, W: 6, H: 6}, c, 3)
 		}
 	}
 }
+
+// mergeRing is the radius of the hollow circle marking a merge commit.
+const mergeRing = 6
 
 func laneColor(t *ui.Theme, i int) ui.Color {
 	colors := [...]ui.Color{t.Accent, t.Success, t.Warning, t.Danger, t.TextMuted, t.Text}
