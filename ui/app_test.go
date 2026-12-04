@@ -121,6 +121,66 @@ func TestAppTabClick(t *testing.T) {
 	}
 }
 
+// Tabs that do not fit scroll sideways instead of overlapping: the active
+// tab is brought into view, and the wheel scrolls the row horizontally.
+func TestAppTabsScroll(t *testing.T) {
+	app := NewApp(nil)
+	dirs := make([]string, 8)
+	for i := range dirs {
+		dirs[i] = newRepo(t)
+		if err := app.open(dirs[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tt := ui.NewTester(app.View, 500, 800)
+	tt.Frame()
+	if app.tabScroll.MaxX <= 0 {
+		t.Fatalf("tab row does not overflow: MaxX=%v", app.tabScroll.MaxX)
+	}
+	// The active tab (the last opened) was revealed at the end of the row.
+	if app.tabScroll.X <= 0 {
+		t.Fatalf("active tab revealed without scrolling: %v", app.tabScroll.X)
+	}
+	if app.tabScroll.MaxX-app.tabScroll.X > 1 {
+		t.Fatalf("active tab not at the row's end: X=%v MaxX=%v", app.tabScroll.X, app.tabScroll.MaxX)
+	}
+
+	// Switching to the first tab scrolls back to the start.
+	app.activate(0)
+	tt.Frame()
+	if app.tabScroll.X != 0 {
+		t.Fatalf("first tab not revealed: %v", app.tabScroll.X)
+	}
+
+	// Visible tab labels must not overlap each other. Skip the first tab:
+	// its name is also the title bar's, and Find returns that label first.
+	var visible []ui.Rect
+	for _, tab := range app.tabs[1:] {
+		r, ok := tt.Find(tab.root.repo.Name)
+		if !ok || r.X+r.W <= 0 || r.X >= 500 || r.Y < 32 || r.Y > 76 {
+			continue
+		}
+		visible = append(visible, r)
+	}
+	if len(visible) < 2 {
+		t.Fatalf("too few visible tabs: %d", len(visible))
+	}
+	for i := range visible {
+		for j := i + 1; j < len(visible); j++ {
+			a, b := visible[i], visible[j]
+			if a.X < b.X+b.W && b.X < a.X+a.W {
+				t.Fatalf("tabs overlap: %+v and %+v", a, b)
+			}
+		}
+	}
+
+	// The vertical wheel scrolls the row sideways.
+	tt.Wheel(250, 54, 0, 120)
+	if app.tabScroll.X <= 0 {
+		t.Fatalf("wheel did not scroll the tabs: %v", app.tabScroll.X)
+	}
+}
+
 // A layout moved in one tab is what the next tab takes.
 // Opening repositories records them newest first and moves a reopened
 // repository back to the front.

@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"path/filepath"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -33,6 +34,15 @@ type App struct {
 	recentList   []string
 	dirty        bool
 	keys         *bindings
+	// tabScroll is where the tab row is scrolled; tabScrollUntil keeps the
+	// bar visible for a while after the last scroll, tabScrollSeen notices
+	// thumb drags (which bypass HandleInput), and tabShownKey is the last
+	// active tab brought into view so a frame does not steal a manual
+	// scroll every time.
+	tabScroll      ui.ScrollState
+	tabScrollUntil time.Time
+	tabScrollSeen  float32
+	tabShownKey    string
 	// minimize lets tests observe the window action; nil minimizes the
 	// real window.
 	minimize func()
